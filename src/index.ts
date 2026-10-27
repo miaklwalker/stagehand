@@ -64,6 +64,7 @@ export type {
   ScriptOptions,
   SelectPromptOptions,
   SlotValue,
+  KeyContext,
   StaleContext,
   StepContext,
   StepDef,

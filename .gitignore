@@ -4,7 +4,7 @@ dist/
 *.log
 .DS_Store
 .idea
-
+ide
 .stagehand-cache.json
 .stagehand-cache-kitchen-sink.json
 .stagehand-invalidate.json

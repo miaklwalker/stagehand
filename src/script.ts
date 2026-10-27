@@ -1,6 +1,7 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
   createCacheHandle,
+  cacheKey,
   normalizeCache,
   phaseSlot,
   readCache,
@@ -25,6 +26,7 @@ import type {
   StepContext,
   BooleanFlagOptions,
   CacheMode,
+  CacheOptions,
   CacheSource,
   CleanField,
   Cleaned,
@@ -46,7 +48,7 @@ import type {
 import { createRenderer, type Renderer } from "./ui/renderer.js";
 
 /* -------------------------------------------------------------------------- */
-/* Internal definition storage (type-erased; the public API keeps the types)   */
+/* Internal definition storage                                                */
 /* -------------------------------------------------------------------------- */
 
 interface AnyStepDef {
@@ -980,14 +982,20 @@ export class Script<
 
         const phaseCache = normalizeCache(phase.options.cache);
         const slot = phaseSlot(phase.name);
+        // `null` when `key` threw: the phase runs uncached, reading nothing
+        // and writing nothing, rather than storing an entry under no key.
+        const phaseKey = phaseCache
+          ? await keyFor(phaseCache, phaseInput, ctx, cacheMode, flags, `phase "${phase.name}"`, renderer)
+          : null;
 
-        if (phaseCache) {
+        if (phaseCache && phaseKey) {
           const hit = await safely(
-            () => readCache(phaseCache, slot, phaseInput, ctx, cacheMode, flags),
+            () => readCache(phaseCache, slot, phaseKey.key, phaseInput, ctx, cacheMode, flags),
             { hit: false } as const,
             `read for phase "${phase.name}"`,
             renderer,
           );
+          if (!hit.hit && hit.reason) phaseState.cacheMiss = hit.reason;
           if (hit.hit) {
             // The delta was recorded *after* this phase's own cleans, so
             // applying it and then replaying those cleans reproduces exactly
@@ -1032,14 +1040,18 @@ export class Script<
 
           const stepCache = normalizeCache(item.def.cache);
           const stepKey = stepSlot(phase.name, item.state.name);
+          const stepCacheKey = stepCache
+            ? await keyFor(stepCache, phaseInput, ctx, cacheMode, flags, `step "${item.state.name}"`, renderer)
+            : null;
 
-          if (stepCache) {
+          if (stepCache && stepCacheKey) {
             const hit = await safely(
-              () => readCache(stepCache, stepKey, phaseInput, ctx, cacheMode, flags),
+              () => readCache(stepCache, stepKey, stepCacheKey.key, phaseInput, ctx, cacheMode, flags),
               { hit: false } as const,
               `read for step "${item.state.name}"`,
               renderer,
             );
+            if (!hit.hit && hit.reason) item.state.cacheMiss = hit.reason;
             if (hit.hit) {
               // Never entered `completed`, so this step's rollback cannot fire
               // during a later unwind — the side effect belongs to the run that
@@ -1099,9 +1111,9 @@ export class Script<
           // Only reached when the step succeeded — a `break phaseLoop` skips
           // it. Kept outside the try so a store that cannot write never gets
           // mistaken for a handler that threw.
-          if (stepCache) {
+          if (stepCache && stepCacheKey) {
             await safely(
-              () => writeCache(stepCache, stepKey, output, cacheMode),
+              () => writeCache(stepCache, stepKey, output, stepCacheKey.key, cacheMode),
               undefined,
               `write for step "${item.state.name}"`,
               renderer,
@@ -1110,9 +1122,9 @@ export class Script<
         }
 
         // Every step settled without failing, so the delta is complete.
-        if (phaseCache && delta) {
+        if (phaseCache && phaseKey && delta) {
           await safely(
-            () => writeCache(phaseCache, slot, delta, cacheMode),
+            () => writeCache(phaseCache, slot, delta, phaseKey.key, cacheMode),
             undefined,
             `write for phase "${phase.name}"`,
             renderer,
@@ -1155,6 +1167,9 @@ export class Script<
         attempts: item.state.attempts,
       };
       if (item.state.error !== undefined) report.error = item.state.error;
+      // A step that reran because its phase's key changed reran for that reason.
+      const cacheMiss = item.state.cacheMiss ?? phases[item.state.phaseIndex]?.cacheMiss;
+      if (cacheMiss) report.cacheMiss = cacheMiss;
       return report;
     });
 
@@ -1380,6 +1395,28 @@ async function safely<T>(
     renderer.log({ level: "warn", message: `cache ${what} failed: ${errorMessage(error)}` });
     return fallback;
   }
+}
+
+/**
+ * Evaluate a cache's `key` under the same rules as every other cache
+ * operation. Boxed so that "no key declared" (`{ key: undefined }`) stays
+ * distinct from "the key threw" (`null`), which must also skip the write.
+ */
+function keyFor(
+  cache: CacheOptions,
+  input: unknown,
+  ctx: unknown,
+  mode: CacheMode,
+  flags: unknown,
+  what: string,
+  renderer: Renderer,
+): Promise<{ key: string | undefined } | null> {
+  return safely(
+    async () => ({ key: await cacheKey(cache, input, ctx, mode, flags) }),
+    null,
+    `key for ${what}`,
+    renderer,
+  );
 }
 
 /** The `rollbackKeys` slice of the context — `{}` when none were declared. */

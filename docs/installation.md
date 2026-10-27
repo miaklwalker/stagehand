@@ -14,16 +14,13 @@ npm install @michaelrwalker/stagehand
 - **Node >= 20.** The package is published as ESM (`"type": "module"`), and the
   runtime uses modern `AbortController`/`AbortSignal` behavior throughout for
   timeouts, cancellation, and signal handling.
-- **Zero runtime dependencies.** The one entry in `package.json`'s
-  `dependencies` is `@standard-schema/spec`, which is a types-only package: it
-  has no runtime code of its own. It exists so `defineInput` can accept any
-  [Standard Schema](https://standardschema.dev)-compliant validator (Zod,
-  Valibot, ArkType, Effect Schema, or a hand-rolled one) without depending on any
-  of them directly.
 
-## Import
+- **Zero runtime dependencies.** `@standard-schema/spec` is the only external dependency in the code. 
+  It allows the library to accept any [Standard Schema](https://standardschema.dev)-compliant validator (Zod, Valibot, ArkType, Effect Schema)
+  Without depending on them directly.
 
-Everything public comes from the package root:
+
+## Importing the parts
 
 ```ts
 import {
@@ -41,12 +38,9 @@ import {
 
 ## TypeScript configuration
 
-Stagehand's type inference (the context type widening on every `addStep`, the
-narrowed `rollback` context, `clean`'s compile-time key checking) relies on
-ordinary structural inference. `strict: true` is recommended, as it is what the
-library itself is built under, and it is what makes the compile errors
-described throughout these docs (a cleaned key, a missing rollback key, a
-routine's unmet input) actually surface.
+Stagehand's type inference relies on ordinary structural inference. `strict: true` is recommended, 
+as it is what the library itself is built under, and it is what makes the compile errors
+described throughout these docs surface.
 
 ## Verifying the terminal UI
 

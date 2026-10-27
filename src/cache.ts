@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 
 import { CacheShapeError, StepDefinitionError } from "./errors.js";
 
+import type { CacheMissReason } from "./state.js";
 import type {
   CacheMode,
   CacheOptions,
@@ -158,9 +159,32 @@ export function normalizeCache(source: CacheSource | undefined): CacheOptions | 
 
 export type CacheLookup =
   | { hit: true; value: unknown; ageMs: number }
-  | { hit: false };
+  | { hit: false; reason?: CacheMissReason };
 
 const MISS: CacheLookup = { hit: false };
+
+/**
+ * Evaluate `key` once, against the context entering the phase or step, so the
+ * read and the write that follows agree on it — by the time the write happens
+ * the context has moved on. `undefined` means no key was declared, or caching
+ * is off and nothing will read or write it.
+ */
+export async function cacheKey(
+  cache: CacheOptions,
+  input: unknown,
+  ctx: unknown,
+  mode: CacheMode,
+  flags: unknown,
+): Promise<string | undefined> {
+  if (!cache.key || mode === "off") return undefined;
+  const key: unknown = await cache.key({ input, ctx, flags });
+  // The type already says string; this catches the untyped caller whose
+  // object would otherwise be compared by identity and never hit.
+  if (typeof key !== "string") {
+    throw new TypeError(`key must return a string, got ${key === null ? "null" : typeof key}`);
+  }
+  return key;
+}
 
 /**
  * Read an entry and put it through every gate. A failure at any gate is a
@@ -169,6 +193,7 @@ const MISS: CacheLookup = { hit: false };
 export async function readCache(
   cache: CacheOptions,
   slot: string,
+  key: string | undefined,
   input: unknown,
   ctx: unknown,
   mode: CacheMode,
@@ -178,6 +203,10 @@ export async function readCache(
 
   const entry = await cache.store.read(slot);
   if (!entry) return MISS;
+
+  // An entry written before `key` was declared has none, and is a miss: it
+  // cannot say what it was computed for.
+  if (key !== undefined && entry.key !== key) return { hit: false, reason: "key changed" };
 
   let value = entry.value;
 
@@ -200,10 +229,13 @@ export async function writeCache(
   cache: CacheOptions,
   slot: string,
   value: unknown,
+  key: string | undefined,
   mode: CacheMode,
 ): Promise<void> {
   if (mode === "off" || mode === "read-only") return;
-  await cache.store.write(slot, { value, savedAt: Date.now() });
+  const entry: CachedEntry = { value, savedAt: Date.now() };
+  if (key !== undefined) entry.key = key;
+  await cache.store.write(slot, entry);
 }
 
 /** Identifies a phase's entry. Steps hang off their phase to avoid collisions. */
@@ -302,8 +334,15 @@ export function createCacheHandle(slots: Map<string, SlotBinding>): {
     },
     async write(slot, value, options) {
       const store = bindingFor(slot).store;
-      const previous = options?.keepAge ? await store.read(slot) : undefined;
-      await store.write(slot, { value, savedAt: previous?.savedAt ?? Date.now() });
+      const previous = await store.read(slot);
+      const entry: CachedEntry = {
+        value,
+        savedAt: (options?.keepAge ? previous?.savedAt : undefined) ?? Date.now(),
+      };
+      // A hand-written value corrects the entry; it is still for the same
+      // key. Dropping it would turn the correction into a miss next run.
+      if (previous?.key !== undefined) entry.key = previous.key;
+      await store.write(slot, entry);
     },
     async clear(slot) {
       await bindingFor(slot).store.clear(slot);

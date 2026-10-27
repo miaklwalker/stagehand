@@ -1,6 +1,7 @@
 import { padEnd, stringWidth, truncate, wrapText } from "./ansi.js";
 import { frameWidth, palette, spinnerFrame, symbols } from "./theme.js";
 import {
+  type CacheMissReason,
   elapsed,
   errorMessage,
   formatAge,
@@ -84,6 +85,11 @@ function taskIcon(task: TaskState, tick: number): string {
   }
 }
 
+/** Why a cache entry was passed over, ahead of the time the rerun took. */
+function missed(reason: CacheMissReason | undefined): string {
+  return reason ? `${palette.info(reason)}  ` : "";
+}
+
 /** `cached` on its own, or `cached • 6m ago` once an age is known. */
 function cachedBadge(ageMs: number | undefined): string {
   return ageMs === undefined ? "cached" : `cached ${symbols.info} ${formatAge(ageMs)}`;
@@ -139,7 +145,7 @@ function stepLines(step: StepState, tick: number, now: number, compact = false):
         : step.status === "cached"
           ? palette.info(cachedBadge(step.cacheAgeMs))
           : duration !== undefined
-            ? palette.faint(formatDuration(duration))
+            ? missed(step.cacheMiss) + palette.faint(formatDuration(duration))
             : "";
 
   lines.push(row(`${STEP_INDENT}${stepIcon(step, tick)} ${label}`, right));
@@ -188,7 +194,7 @@ function collapsedPhaseLine(phase: PhaseState, tick: number, now: number): strin
     phaseStatus(phase) === "cached"
       ? palette.info(cachedBadge(phase.cacheAgeMs))
       : duration !== undefined
-        ? palette.faint(formatDuration(duration))
+        ? missed(phase.cacheMiss) + palette.faint(formatDuration(duration))
         : "";
   return row(
     `${PHASE_INDENT}${phaseIcon(phase, tick)} ${palette.muted(phase.name)}  ${summary}`,
@@ -235,7 +241,7 @@ function phaseLines(
       ? palette.info(cachedBadge(phase.cacheAgeMs))
       : status === "pending" || duration === undefined
         ? ""
-        : palette.faint(formatDuration(duration));
+        : missed(phase.cacheMiss) + palette.faint(formatDuration(duration));
 
   const lines = [row(`${PHASE_INDENT}${phaseIcon(phase, tick)} ${name}`, right)];
   if (mode === "full" && phase.description && status !== "pending") {

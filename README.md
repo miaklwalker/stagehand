@@ -350,14 +350,55 @@ contributed, minus anything they `clean`ed. Keys from earlier phases are never
 part of it, so a hit can't overwrite a value this run just computed. A step
 stores exactly what its handler returned.
 
-**There is no key.** The store is the identity. Say when an entry stops being
-good with `stale`, or delete the file:
+**One entry per phase or step.** The store holds a single result for each.
+Two options decide whether it can be reused: `key` says what it was computed
+*for*, and `stale` says whether it is still fresh.
+
+```ts
+.addStep({
+  name: "fetch pricing",
+  cache: { store: cache, key: ({ input }) => input.sku },
+  handler: async ({ input }) => ({ price: await price(input.sku) }),
+})
+```
+
+`key` returns a string, stored alongside the entry and compared with `===` on
+the next run:
+
+| Stored entry | Key matches | Result |
+|---|---|---|
+| none | — | runs, stores the value and its key |
+| yes | no | runs, overwrites both |
+| yes | yes | hit |
+
+There is still only one entry: going back to an earlier key is a miss too. It
+answers "is this the same thing as last time?" — it is not memoization.
+
+The string is deliberate. Only you know whether two inputs are the same, so
+the function owns that decision. If order doesn't matter, sort. If the input
+is an object, serialise it the way you mean it:
+
+```ts
+key: ({ ctx }) => [...ctx.skus].sort().join(","),        // same SKUs, any order
+key: ({ input, flags }) => JSON.stringify([input.region, flags.env]),
+```
+
+`key` sees the context entering the phase or step — the same `{ input, ctx,
+flags }` as `when` — and is evaluated once, so the entry is written under the
+key it was read with, whatever the work does to the context afterwards. A
+rerun forced by a new key says so: `key changed` beside the step in the
+terminal, and `cacheMiss: "key changed"` on its `StepReport` (or on every step
+of a cached phase). An entry written before `key` was declared has no key, so
+it misses once and is rewritten.
+
+Both together:
 
 ```ts
 .addPhase("Build", {
   cache: {
     store: cache,
-    stale: ({ value, ctx, ageMs }) => ageMs > 3_600_000 || value.sha !== ctx.sha,
+    key: ({ ctx }) => ctx.sha,                     // a new commit rebuilds
+    stale: ({ ageMs }) => ageMs > 3_600_000,       // so does an hour passing
     schema: BuildSchema,   // optional; a value that no longer fits is a miss
   },
 })
@@ -414,7 +455,8 @@ compiling and silently address nothing.
 Invalidation flows backwards only — a later step can drop an earlier phase's
 entry, not the reverse.
 
-`write` restamps the entry as written *now* unless you pass `keepAge`. Reach
+`write` keeps the entry's `key` — a correction is still for the same input —
+and restamps the entry as written *now* unless you pass `keepAge`. Reach
 for it when you are correcting a value rather than refreshing it: restamping
 silently buys another full TTL for data that is exactly as old as it was a
 moment ago, which is the opposite of what you want when the cache is there to
@@ -446,6 +488,7 @@ interface CacheStore {
   write(slot: string, entry: CachedEntry): Awaitable<void>;
   clear(slot: string): Awaitable<void>;
 }
+// CachedEntry is { value: unknown; savedAt: number; key?: string }
 ```
 
 `slot` is derived from the phase or step name so several phases can share one
@@ -453,8 +496,11 @@ store; scripts never write it. `fileStore(path)` keeps every slot in one JSON
 file — a missing, unreadable or corrupt file all read as no cache at all, so
 deleting it is always a valid reset. `memoryStore()` lasts for the process.
 
-A store that throws — unreadable file, full disk, a `stale` predicate with a bug
-— logs a warning and does the work. Caching never decides whether a run passes.
+A store that throws — unreadable file, full disk, a `stale` predicate or a
+`key` with a bug — logs a warning and does the work. Caching never decides
+whether a run passes. A `key` that throws (or returns something other than a
+string) also leaves the stored entry untouched, since there is no key to file
+the new result under.
 
 ## Script options
 

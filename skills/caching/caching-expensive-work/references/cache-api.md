@@ -83,11 +83,12 @@ const stepSlot = (phase: string, step: string): string => `${phase}::${step}`;
 interface CachedEntry {
   value: unknown;
   savedAt: number; // Date.now() at the moment it was written
+  key?: string;    // what `key` returned on the run that wrote it, if declared
 }
 ```
 
 The exact shape a `CacheStore` reads and writes — one stored result plus its
-write timestamp.
+write timestamp, and the key it was computed for when the slot declares one.
 
 ## `CacheSource<In, Ctx, Value>`
 
@@ -107,12 +108,21 @@ expands it to `{ store: source }`; anything else is passed through as
 ```ts
 interface CacheOptions<In = unknown, Ctx = unknown, Value = unknown> {
   store: CacheStore;
+  key?: (context: KeyContext<In, Ctx>) => Awaitable<string>;
   stale?: (context: StaleContext<In, Ctx>) => Awaitable<boolean>;
   schema?: StandardSchemaV1<unknown, Value>;
 }
 ```
 
-- `store` is required; `stale` and `schema` are both optional.
+- `store` is required; `key`, `stale` and `schema` are all optional.
+- `key` is evaluated once, against `{ input, ctx, flags }` as they stand
+  entering the phase or step, before the read. Its string is compared with
+  `===` against the stored entry's `key`; a mismatch (including an entry with
+  no key) is a miss with reason `"key changed"`, and the write that follows
+  stores the new key. There is still one entry per slot — it is not a memo
+  table. A `key` that throws or returns a non-string logs a warning, runs the
+  work, and neither reads nor writes the slot. `run(…, { cache: "off" })`
+  never calls it.
 - `stale` returning `true` treats a stored entry as a miss — the work runs
   again and the entry is overwritten on success.
 - `schema`, when given, validates the stored value on every read via
@@ -157,18 +167,18 @@ Passed as `run(input, { cache })`. Default is `"on"`.
 Implementation detail from `src/cache.ts`:
 
 ```ts
-export async function readCache(cache, slot, input, ctx, mode) {
+export async function readCache(cache, slot, key, input, ctx, mode, flags) {
   if (mode === "off" || mode === "refresh") return MISS;
-  // ...store.read, schema validate, stale check...
+  // ...store.read, key compare, schema validate, stale check...
 }
 
-export async function writeCache(cache, slot, value, mode) {
+export async function writeCache(cache, slot, value, key, mode) {
   if (mode === "off" || mode === "read-only") return;
-  await cache.store.write(slot, { value, savedAt: Date.now() });
+  await cache.store.write(slot, { value, savedAt: Date.now(), key });
 }
 ```
 
-A store or `stale`/`schema` call that throws is caught elsewhere in
+A store or `key`/`stale`/`schema` call that throws is caught elsewhere in
 `script.ts` and treated as a miss with a logged warning — caching never
 decides whether the run itself passes or fails.
 

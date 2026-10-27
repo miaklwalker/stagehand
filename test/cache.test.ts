@@ -499,3 +499,277 @@ test("two fileStore handles on one path share a write queue", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("key: same key hits, a new key reruns and overwrites, the old key reruns again", async () => {
+  const store = memoryStore();
+  let calls = 0;
+
+  const build = (sku: string) =>
+    new Script<{ sku: string }>({ name: "t", ...quiet })
+      .addPhase("Work")
+      .addStep({
+        name: "price",
+        cache: { store, key: ({ input }) => input.sku },
+        handler: ({ input }) => {
+          calls += 1;
+          return { price: `${input.sku}-${calls}` };
+        },
+      })
+      .run({ sku });
+
+  const first = await build("A");
+  assert.equal(calls, 1);
+  assert.equal(first.steps[0]?.cacheMiss, undefined, "no entry yet is not worth explaining");
+
+  const second = await build("A");
+  assert.equal(calls, 1);
+  assert.equal(second.steps[0]?.status, "cached");
+  assert.deepEqual(second.ok && second.ctx, { price: "A-1" });
+
+  const third = await build("B");
+  assert.equal(calls, 2);
+  assert.equal(third.steps[0]?.status, "success");
+  assert.equal(third.steps[0]?.cacheMiss, "key changed");
+  assert.deepEqual(third.ok && third.ctx, { price: "B-2" });
+  assert.equal((await store.read("Work::price"))?.key, "B");
+
+  // One entry, not one per key: going back is a miss too.
+  await build("A");
+  assert.equal(calls, 3);
+});
+
+test("key on a phase is computed from the context entering it", async () => {
+  const store = memoryStore();
+  let calls = 0;
+
+  const build = (skus: string[]) =>
+    new Script<{ skus: string[] }>({ name: "t", ...quiet })
+      .addPhase("Setup")
+      .addStep({ name: "fetch", handler: ({ input }) => ({ skus: input.skus }) })
+      .addPhase("Work", { cache: { store, key: ({ ctx }) => [...ctx.skus].sort().join(",") } })
+      .addStep({
+        name: "process",
+        handler: ({ ctx }) => {
+          calls += 1;
+          // Would change the key if it were computed after the phase ran.
+          return { skus: [...ctx.skus, "extra"], count: ctx.skus.length };
+        },
+      })
+      .run({ skus });
+
+  await build(["b", "a"]);
+  const second = await build(["a", "b"]);
+  assert.equal(calls, 1, "the key decided order does not matter");
+  assert.equal(second.steps[1]?.status, "cached");
+  assert.equal((await store.read("Work"))?.key, "a,b");
+
+  const third = await build(["a", "c"]);
+  assert.equal(calls, 2);
+  assert.equal(third.steps[1]?.status, "success");
+  assert.equal(third.steps[1]?.cacheMiss, "key changed", "a phase's reason reaches its steps");
+  assert.equal(third.steps[0]?.cacheMiss, undefined);
+});
+
+test("an entry written before key was declared is a miss", async () => {
+  const store = memoryStore();
+  await store.write("Work::do", { value: { n: 0 }, savedAt: Date.now() });
+
+  let calls = 0;
+  const result = await new Script({ name: "t", ...quiet })
+    .addPhase("Work")
+    .addStep({
+      name: "do",
+      cache: { store, key: () => "v1" },
+      handler: () => {
+        calls += 1;
+        return { n: 1 };
+      },
+    })
+    .run();
+
+  assert.equal(calls, 1);
+  assert.equal(result.steps[0]?.cacheMiss, "key changed");
+  assert.equal((await store.read("Work::do"))?.key, "v1");
+});
+
+test("a key that throws warns, runs the work, and leaves the entry alone", async () => {
+  const store = memoryStore();
+  await store.write("Work::do", { value: { n: 0 }, savedAt: 1, key: "old" });
+
+  let calls = 0;
+  const result = await new Script({ name: "t", ...quiet })
+    .addPhase("Work")
+    .addStep({
+      name: "do",
+      cache: {
+        store,
+        key: () => {
+          throw new Error("no sku");
+        },
+      },
+      handler: () => {
+        calls += 1;
+        return { n: 1 };
+      },
+    })
+    .run();
+
+  assert.equal(result.ok, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(await store.read("Work::do"), { value: { n: 0 }, savedAt: 1, key: "old" });
+});
+
+test("a key that is not a string is treated as throwing", async () => {
+  const store = memoryStore();
+  let calls = 0;
+
+  const build = () =>
+    new Script({ name: "t", ...quiet })
+      .addPhase("Work")
+      .addStep({
+        name: "do",
+        // An untyped caller handing back a Set would otherwise never match.
+        cache: { store, key: (() => new Set(["a"])) as unknown as () => string },
+        handler: () => {
+          calls += 1;
+          return { n: 1 };
+        },
+      })
+      .run();
+
+  await build();
+  await build();
+  assert.equal(calls, 2);
+  assert.equal(await store.read("Work::do"), undefined);
+});
+
+test("key sits alongside stale, and cache: 'off' never calls it", async () => {
+  const store = memoryStore();
+  let calls = 0;
+  let keyCalls = 0;
+  let invalid = false;
+
+  const build = (mode: "on" | "off" = "on") =>
+    new Script({ name: "t", ...quiet })
+      .addPhase("Work", {
+        cache: {
+          store,
+          key: () => {
+            keyCalls += 1;
+            return "same";
+          },
+          stale: () => invalid,
+        },
+      })
+      .addStep({
+        name: "do",
+        handler: () => {
+          calls += 1;
+          return { n: calls };
+        },
+      })
+      .run(undefined, { cache: mode });
+
+  await build();
+  await build();
+  assert.equal(calls, 1);
+
+  invalid = true;
+  await build();
+  assert.equal(calls, 2, "a matching key does not override stale");
+
+  const before = keyCalls;
+  await build("off");
+  assert.equal(keyCalls, before);
+});
+
+test("cache.write from a handler keeps the entry's key", async () => {
+  const store = memoryStore();
+
+  await new Script<{ sku: string }>({ name: "t", ...quiet })
+    .addPhase("Fetch", { cache: { store, key: ({ input }) => input.sku } })
+    .addStep({ name: "pull", handler: () => ({ price: 1 }) })
+    .addPhase("Fix")
+    .addStep({
+      name: "correct",
+      handler: async ({ cache }) => {
+        await cache.write("Fetch", { price: 2 });
+      },
+    })
+    .run({ sku: "A" });
+
+  const entry = await store.read("Fetch");
+  assert.deepEqual(entry?.value, { price: 2 });
+  assert.equal(entry?.key, "A");
+});
+
+test("the live frame says why a step reran", async () => {
+  const { renderBody } = await import("../dist/ui/frame.js");
+  const { setColorEnabled } = await import("../dist/index.js");
+
+  setColorEnabled(false);
+  try {
+    const lines = renderBody(
+      {
+        name: "t",
+        status: "success",
+        startedAt: 0,
+        rollbackCount: 0,
+        rollbackFailures: 0,
+        logTail: [],
+        phases: [
+          {
+            name: "Work",
+            steps: [
+              {
+                name: "price",
+                phaseIndex: 0,
+                status: "success",
+                startedAt: 0,
+                endedAt: 1200,
+                cacheMiss: "key changed",
+                attempts: 1,
+                tasks: [],
+                logs: [],
+                hasRollback: false,
+              },
+            ],
+          },
+        ],
+      },
+      0,
+      1000,
+      false,
+    );
+
+    assert.match(lines.join("\n"), /price\s+key changed\s+1\.2s/);
+  } finally {
+    setColorEnabled(true);
+  }
+});
+
+test("key is typed against the incoming context and must return a string", () => {
+  const store = memoryStore();
+
+  new Script<{ sku: string }>({ name: "t", ...quiet })
+    .addPhase("Setup")
+    .addStep({ name: "seed", handler: () => ({ skus: ["a"] }) })
+    .addPhase("Work")
+    .addStep({
+      name: "ok",
+      cache: { store, key: ({ input, ctx }) => `${input.sku}:${ctx.skus.join(",")}` },
+      handler: () => {},
+    })
+    .addStep({
+      name: "not a string",
+      // @ts-expect-error — a Set would compare by identity and never hit
+      cache: { store, key: ({ ctx }) => new Set(ctx.skus) },
+      handler: () => {},
+    })
+    .addStep({
+      name: "unknown key",
+      // @ts-expect-error — nothing produced `missing`
+      cache: { store, key: ({ ctx }) => ctx.missing },
+      handler: () => {},
+    });
+});

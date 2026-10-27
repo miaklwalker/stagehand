@@ -126,6 +126,8 @@ export interface CachedEntry {
   value: unknown;
   /** Wall-clock ms (`Date.now()`) at the moment it was written. */
   savedAt: number;
+  /** What `key` returned on the run that wrote this entry, when one was declared. */
+  key?: string;
 }
 
 /**
@@ -157,15 +159,37 @@ export interface StaleContext<In, Ctx, Flags = unknown> {
   ageMs: number;
 }
 
+/** What `key` gets to build the key from. */
+export interface KeyContext<In, Ctx, Flags = unknown> {
+  input: In;
+  /** The live context as it stands entering the phase or step. */
+  ctx: Ctx;
+  /** Values parsed from every `defineFlag` this script declared. */
+  flags: Flags;
+}
+
 /**
  * Caching for a phase or a step. Pass a bare {@link CacheStore} when the
  * defaults are enough, or this object to say when an entry stops being good.
  *
- * There is no key: the store *is* the identity. Whether an entry is still
- * usable is `stale`'s job, and nothing else's.
+ * The store holds one entry per phase or step. `key` says what that entry was
+ * computed *for*; `stale` says whether it is still fresh.
  */
 export interface CacheOptions<In = unknown, Ctx = unknown, Value = unknown, Flags = unknown> {
   store: CacheStore;
+  /**
+   * What the entry was computed for. Stored alongside it, and compared with
+   * `===` on the next run: a different key is a miss, and the entry is
+   * overwritten along with its key.
+   *
+   * Returning a string is deliberate — the function alone decides what counts
+   * as "the same". If order does not matter, sort; if a value is an object,
+   * serialise it the way you mean it.
+   *
+   * A key that throws logs a warning and runs the work without touching the
+   * entry, the same as a store that throws.
+   */
+  key?: (context: KeyContext<In, Ctx, Flags>) => Awaitable<string>;
   /**
    * Return true to treat the stored entry as a miss — the work runs again and
    * the entry is overwritten. Given `value` as `unknown`; annotate the
@@ -749,6 +773,11 @@ export interface StepReport {
   durationMs: number;
   attempts: number;
   error?: unknown;
+  /**
+   * Set when a cache entry existed but was passed over, so the step ran
+   * anyway — on the step itself or on the cached phase it belongs to.
+   */
+  cacheMiss?: "key changed";
 }
 
 export interface RollbackReport {

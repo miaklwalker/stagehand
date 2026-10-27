@@ -31,17 +31,57 @@ anything they `clean`ed. Keys from earlier phases are never part of it, so a hit
 can't overwrite a value this run just computed for an earlier, uncached phase. A
 **step** stores exactly what its handler returned.
 
-## There is no key
+## One entry, a key, and staleness
 
-The store *is* the identity: there is no cache key to pass in, because a slot's
-name is derived from the phase's or step's own name (`"phase::step"` for a
-step). Whether an entry is still good is entirely `stale`'s job:
+A slot's name is derived from the phase's or step's own name (`"phase::step"`
+for a step), and it holds one entry. Two options decide whether that entry can
+be reused: `key` says what it was computed *for*, `stale` says whether it is
+still fresh.
+
+```ts
+.addStep({
+  name: "fetch pricing",
+  cache: { store: cache, key: ({ input }) => input.sku },
+  handler: async ({ input }) => ({ price: await price(input.sku) }),
+})
+```
+
+`key` returns a string, stored alongside the entry and compared with `===` on
+the next run:
+
+| Stored entry | Key matches | Result |
+|---|---|---|
+| none | — | runs, stores the value and its key |
+| yes | no | runs, overwrites both |
+| yes | yes | hit |
+
+There is still only one entry, so going back to an earlier key is a miss too —
+this answers "is this the same thing as last time?", not memoization.
+
+The string is deliberate: only you know whether two inputs are the same, so the
+function owns that decision. If order doesn't matter, sort; if the input is an
+object, serialise it the way you mean it.
+
+```ts
+key: ({ ctx }) => [...ctx.skus].sort().join(","),        // same SKUs, any order
+key: ({ input, flags }) => JSON.stringify([input.region, flags.env]),
+```
+
+`key` sees `{ input, ctx, flags }` as they stand entering the phase or step, and
+is evaluated once, so the entry is written under the key it was read with. A
+rerun forced by a new key shows `key changed` beside the step in the terminal,
+and `cacheMiss: "key changed"` on its `StepReport` (on every step, for a cached
+phase). An entry written before `key` was declared has no key, so it misses
+once and is rewritten.
+
+Both together:
 
 ```ts
 .addPhase("Build", {
   cache: {
     store: cache,
-    stale: ({ value, ctx, ageMs }) => ageMs > 3_600_000 || value.sha !== ctx.sha,
+    key: ({ ctx }) => ctx.sha,                    // a new commit rebuilds
+    stale: ({ ageMs }) => ageMs > 3_600_000,      // so does an hour passing
     schema: BuildSchema,   // optional; a value that no longer fits is a miss
   },
 })
@@ -54,7 +94,7 @@ narrow. A stored value that fails its schema is treated as a **miss**, not an
 error, which is what stops a cache written by an older version of the script
 from feeding the wrong shape into the context.
 
-`CacheOptions` also accepts a bare `CacheStore` when neither `stale` nor
+`CacheOptions` also accepts a bare `CacheStore` when none of `key`, `stale` or
 `schema` is needed: `cache: someStore` is shorthand for
 `cache: { store: someStore }`.
 
@@ -132,7 +172,8 @@ interface CacheHandle<Slots> {
 }
 ```
 
-`write` restamps the entry as written *now*, unless `keepAge` is passed. Reach
+`write` keeps the entry's `key` (a correction is still for the same input) and
+restamps the entry as written *now*, unless `keepAge` is passed. Reach
 for `keepAge` when correcting a value rather than refreshing it: restamping
 silently buys another full TTL for data that is exactly as old as it was a
 moment ago — the opposite of what you want when the cache exists to keep you
@@ -214,6 +255,7 @@ Two stores ship with the package:
 
 Full signatures and behavior are in [Cache Stores](../reference/cache).
 
-A store that throws — an unreadable file, a full disk, a `stale` predicate with
-a bug — logs a warning and the work runs anyway. Caching never decides whether a
-run passes or fails.
+A store that throws — an unreadable file, a full disk, a `stale` predicate or a
+`key` with a bug — logs a warning and the work runs anyway. Caching never
+decides whether a run passes or fails. A `key` that throws (or returns something
+other than a string) also leaves the stored entry untouched.

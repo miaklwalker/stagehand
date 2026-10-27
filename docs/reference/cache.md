@@ -60,6 +60,7 @@ interprets it.
 interface CachedEntry {
   value: unknown;
   savedAt: number; // Date.now() at the moment it was written
+  key?: string;    // what `key` returned on the run that wrote it, if declared
 }
 ```
 
@@ -79,8 +80,15 @@ What `cache` accepts on a phase or a step: a bare `CacheStore` (shorthand for
 ```ts
 interface CacheOptions<In, Ctx, Value, Flags> {
   store: CacheStore;
+  key?: (context: KeyContext<In, Ctx, Flags>) => Awaitable<string>;
   stale?: (context: StaleContext<In, Ctx, Flags>) => Awaitable<boolean>;
   schema?: StandardSchemaV1<unknown, Value>;
+}
+
+interface KeyContext<In, Ctx, Flags> {
+  input: In;
+  ctx: Ctx;       // the context entering the phase/step
+  flags: Flags;
 }
 
 interface StaleContext<In, Ctx, Flags> {
@@ -92,6 +100,12 @@ interface StaleContext<In, Ctx, Flags> {
   ageMs: number;
 }
 ```
+
+`key` is evaluated once, before the read; its string is compared with `===`
+against the entry's stored `key`, and a mismatch (including an entry with no
+key) is a miss reported as `"key changed"`. The write that follows stores the
+new key. A `key` that throws or returns a non-string logs a warning, runs the
+work, and neither reads nor writes the slot; `cache: "off"` never calls it.
 
 `stale` returning `true` treats a stored entry as a miss — the work runs again
 and the entry is overwritten. `schema`, when given, is what the stored value is

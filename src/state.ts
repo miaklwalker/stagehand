@@ -1,4 +1,7 @@
-import type { PhaseStatus, RunStatus, StepStatus } from "./types.js";
+import type { PhaseStatus, RunStatus, StepReport, StepStatus } from "./types.js";
+
+/** Only misses worth explaining get a reason; "no entry yet" needs none. */
+export type CacheMissReason = NonNullable<StepReport["cacheMiss"]>;
 
 export type LogLevel = "log" | "info" | "warn" | "error" | "success";
 
@@ -38,6 +41,8 @@ export interface StepState {
   hasRollback: boolean;
   /** Age of the cache entry that stood in for this step, at the moment it hit. */
   cacheAgeMs?: number;
+  /** Why an existing cache entry was passed over and the step ran anyway. */
+  cacheMiss?: CacheMissReason;
 }
 
 export interface PhaseState {
@@ -46,6 +51,8 @@ export interface PhaseState {
   steps: StepState[];
   /** Set when the whole phase was served from cache. */
   cacheAgeMs?: number;
+  /** Why an existing cache entry was passed over and the phase ran anyway. */
+  cacheMiss?: CacheMissReason;
 }
 
 export interface RunState {

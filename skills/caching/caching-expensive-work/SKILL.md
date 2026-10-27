@@ -1,12 +1,13 @@
 ---
 name: 'caching-expensive-work'
 description: >
-  fileStore/memoryStore, per-slot stale/schema options, per-run CacheMode
+  fileStore/memoryStore, per-slot key/stale/schema options, per-run CacheMode
   ("on"/"off"/"refresh"/"read-only"), and reaching a cached slot with
   context.cache (read/write/clear/ageOf) from a later step or rollback. Load
   this for "skip re-running an expensive phase," "invalidate a cache entry
   from a later step," "correct a cached value without resetting its TTL," or
-  "guard a cache entry against an old script shape."
+  "guard a cache entry against an old script shape," or "rerun a step only
+  when its input changed since last time."
 metadata:
   type: 'core'
   library: 'stagehand'
@@ -23,9 +24,9 @@ sources:
 # Stagehand — Caching Expensive Work
 
 A phase or step can point at a store and stop repeating its work on later
-runs. There is no cache key to pass: a slot's name is derived from the
-phase's or step's own name, and whether a hit is still good is entirely
-`stale`'s job.
+runs. A slot's name is derived from the phase's or step's own name, and it
+holds one entry. Whether that entry can be reused is up to `key` (was it
+computed for the same thing?) and `stale` (is it still fresh?).
 
 ## Setup
 
@@ -80,6 +81,22 @@ const BuildSchema = z.object({ artifact: z.string() });
 
 `stale` and `schema` both see the live context as of that step (`stale` also gets `flags`, so a `--fresh` flag can force a miss); a stored
 value that fails `schema` is treated as a miss, not an error.
+
+### Rerunning only when the input changed, with `key`
+
+```ts
+.addStep({
+  name: "price",
+  cache: { store: cache, key: ({ ctx }) => [...ctx.skus].sort().join(",") },
+  handler: async ({ ctx }) => ({ prices: await priceAll(ctx.skus) }),
+})
+```
+
+`key` returns a string, stored with the entry and compared with `===` next
+run. Same key hits; a different key — or an entry written before `key` was
+added — reruns and overwrites, reported as `cacheMiss: "key changed"` on the
+`StepReport`. There is one entry, not one per key. The function owns
+equality: sort when order doesn't matter, serialise objects deliberately.
 
 ### Controlling caching per run without touching the script
 
@@ -237,6 +254,47 @@ Correct:
 A store that throws — an unreadable file, a full disk, a buggy `stale` predicate — logs a warning and lets the work run anyway; caching never decides whether a run passes or fails, so it is not a hard guarantee against re-execution.
 
 Source: docs/guides/caching.md ("A store that throws... logs a warning and does the work")
+
+### HIGH Encoding a cache key through `stale` and a returned field
+
+Wrong:
+```ts
+.addStep({
+  name: "price",
+  cache: { store, stale: ({ value, ctx }) => (value as { sku: string }).sku !== ctx.sku },
+  handler: async ({ ctx }) => ({ sku: ctx.sku, price: await price(ctx.sku) }), // sku leaks into ctx
+})
+```
+
+Correct:
+```ts
+.addStep({
+  name: "price",
+  cache: { store, key: ({ ctx }) => ctx.sku },
+  handler: async ({ ctx }) => ({ price: await price(ctx.sku) }),
+})
+```
+
+`key` stores the fingerprint beside the entry instead of inside the value, so the handler's output — and the context type downstream — carries only what later steps need.
+
+Source: README.md ("Caching"); src/cache.ts readCache()
+
+### MEDIUM Returning a non-canonical key
+
+Wrong:
+```ts
+cache: { store, key: ({ ctx }) => ctx.skus.join(",") }        // API order varies run to run
+cache: { store, key: ({ ctx }) => JSON.stringify(ctx.filter) } // object key order varies too
+```
+
+Correct:
+```ts
+cache: { store, key: ({ ctx }) => [...ctx.skus].sort().join(",") }
+```
+
+Keys are compared with `===` and the library never normalises them, so two orderings of the same data are two keys — a needless miss every time the order shifts.
+
+Source: README.md ("Caching")
 
 ### MEDIUM Patching a value with `cache.write` and losing its age
 

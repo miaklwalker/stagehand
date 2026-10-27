@@ -221,6 +221,8 @@ export class LiveRenderer implements Renderer {
 /** Line-per-event output for CI, pipes, and dumb terminals. */
 export class PlainRenderer implements Renderer {
   private stream = process.stdout;
+  /** The phase whose header was printed last, until its miss reason is told. */
+  private phase: PhaseState | null = null;
 
   start(state: RunState): void {
     this.stream.write(`\n${symbols.brand} ${state.name}\n`);
@@ -238,9 +240,16 @@ export class PlainRenderer implements Renderer {
 
   onPhaseStart(phase: PhaseState): void {
     this.stream.write(`${symbols.arrow} ${phase.name}\n`);
+    this.phase = phase;
   }
 
   onStepStart(step: StepState): void {
+    // A phase's cache is read after its header is printed, so a reason for
+    // rerunning it can only be told once its first step actually starts.
+    if (this.phase?.cacheMiss) {
+      this.stream.write(`  ${symbols.info} ${this.phase.cacheMiss}\n`);
+      this.phase = null;
+    }
     this.stream.write(`  ${symbols.pending} ${step.name}\n`);
   }
 
@@ -262,7 +271,8 @@ export class PlainRenderer implements Renderer {
     const suffix = step.error === undefined ? "" : `  ${errorMessage(step.error)}`;
     const note = step.note ? ` (${step.note})` : "";
     const cached = step.status === "cached" ? "  cached" : "";
-    this.stream.write(`  ${icon} ${step.name}${note}${cached}${time}${suffix}\n`);
+    const missed = step.cacheMiss ? `  ${step.cacheMiss}` : "";
+    this.stream.write(`  ${icon} ${step.name}${note}${cached}${missed}${time}${suffix}\n`);
   }
 
   suspend(): void {

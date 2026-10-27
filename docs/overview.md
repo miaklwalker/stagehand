@@ -3,10 +3,10 @@ title: "Overview"
 description: "Stagehand is a fully typesafe, saga-style script framework for TypeScript, with a live terminal UI."
 ---
 
-Most scripts that touch several systems — reserve inventory, charge a card, ship an
-order — have no transaction to wrap them in. If the third step fails, the first two
-already happened, and somebody has to undo them. Stagehand is built around that
-problem directly: a script is a sequence of steps, each with an optional
+Most scripts are simple transaction affairs. However there are times when a script must do more than the basics.
+If you are for instance processing an ecommerce transaction you might: reserve inventory, charge a card, ship an
+order. If the third step fails, the first two already happened, and somebody has to undo them. 
+Stagehand is built around that problem directly: a script is a sequence of steps, each with an optional
 compensation that runs if a *later* step fails. That is the saga pattern, and it is
 the whole design center of the library.
 
