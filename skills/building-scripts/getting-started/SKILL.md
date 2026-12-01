@@ -56,6 +56,8 @@ const deploy = new Script<Input>({ name: "deploy" })
 
 const result = await deploy.run({ service: "api" });
 
+// For a closing line printed in Stagehand's summary, only on success, chain
+// .onSuccess(({ ctx }) => `released ${ctx.uploadId}`) before .run() instead.
 if (result.ok) {
   console.log(`released ${result.ctx.uploadId} from ${result.ctx.sha}`);
 } else {

@@ -67,6 +67,8 @@ export interface RunState {
   rollbackFailures: number;
   /** Entries routed here by `logPlacement: "bottom"` — most recent last, capped. */
   logTail: LogEntry[];
+  /** Lines from the script's `onSuccess` callback, printed in the closing summary. */
+  report?: string[];
 }
 
 export function phaseStatus(phase: PhaseState): PhaseStatus {

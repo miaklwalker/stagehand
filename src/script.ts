@@ -44,6 +44,8 @@ import type {
   UnknownSlots,
   StepReport,
   InheritedKeyStepDef,
+  SuccessContext,
+  SuccessReport,
 } from "./types.js";
 import { createRenderer, type Renderer } from "./ui/renderer.js";
 
@@ -291,6 +293,9 @@ export class Script<
   private readonly flagNames = new Set<string>();
   private readonly flagLongs = new Set<string>();
   private readonly flagShorts = new Set<string>();
+  private successReport:
+    | ((context: SuccessContext<In, Prettify<Ctx>, Flags>) => Awaitable<SuccessReport>)
+    | undefined;
 
   constructor(options: ScriptOptions | string = {}) {
     this.options = typeof options === "string" ? { name: options } : options;
@@ -807,6 +812,31 @@ export class Script<
     return this;
   }
 
+  /**
+   * Add lines to the closing summary, printed only when every step passed.
+   * The callback sees the final `ctx`, so the report can read what the steps
+   * produced. It is called after the last step and before the summary is
+   * drawn; nothing is called on a failed or aborted run.
+   *
+   * ```ts
+   * .onSuccess(({ ctx }) => [
+   *   `${ctx.books.length} books across ${ctx.years.size} years`,
+   *   `saved to ${ctx.outFile}`,
+   * ])
+   * ```
+   *
+   * A callback that throws does not fail the run (every step already
+   * succeeded and nothing is rolled back); its error is logged as a warning.
+   * Calling this again replaces the earlier callback. A script mounted with
+   * `use()` keeps its callback to itself: only the script you `run()` reports.
+   */
+  onSuccess(
+    report: (context: SuccessContext<In, Prettify<Ctx>, Flags>) => Awaitable<SuccessReport>,
+  ): this {
+    this.successReport = report;
+    return this;
+  }
+
   /** Every step name, in execution order — handy for tests and docs. */
   outline(): Array<{ phase: string; steps: string[] }> {
     return this.definition.map((phase) => ({
@@ -1148,6 +1178,22 @@ export class Script<
         );
       } else {
         state.status = "success";
+        if (this.successReport) {
+          try {
+            const report = await this.successReport({
+              input,
+              ctx: ctx as Prettify<Ctx>,
+              flags: flags as Flags,
+              durationMs: performance.now() - state.startedAt,
+            });
+            const lines = (typeof report === "string" ? [report] : (report ?? [])).filter(
+              (line): line is string => typeof line === "string" && line !== "",
+            );
+            if (lines.length > 0) state.report = lines;
+          } catch (error) {
+            renderer.log({ level: "warn", message: `onSuccess failed: ${errorMessage(error)}` });
+          }
+        }
       }
     } finally {
       state.endedAt = performance.now();

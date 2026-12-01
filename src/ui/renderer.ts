@@ -223,6 +223,19 @@ export class PlainRenderer implements Renderer {
   private stream = process.stdout;
   /** The phase whose header was printed last, until its miss reason is told. */
   private phase: PhaseState | null = null;
+  /**
+   * On a terminal, a step gets a `○` line when it starts so a human can see
+   * what is in flight. Anywhere else — a file, a pipe, CI, an agent's shell —
+   * nobody is watching it happen, and that line just doubles every step. There
+   * the step waits here and only gets its `○` line if it logs something,
+   * so its lines still sit under a heading.
+   */
+  private unannounced: StepState | null = null;
+  private readonly announceSteps: boolean;
+
+  constructor(announceSteps: boolean = Boolean(process.stdout.isTTY)) {
+    this.announceSteps = announceSteps;
+  }
 
   start(state: RunState): void {
     this.stream.write(`\n${symbols.brand} ${state.name}\n`);
@@ -235,6 +248,10 @@ export class PlainRenderer implements Renderer {
   }
 
   log(entry: LogEntry): void {
+    if (this.unannounced) {
+      this.stream.write(`  ${symbols.pending} ${this.unannounced.name}\n`);
+      this.unannounced = null;
+    }
     this.stream.write(`    ${renderLogEntry(entry).trimStart()}\n`);
   }
 
@@ -250,10 +267,12 @@ export class PlainRenderer implements Renderer {
       this.stream.write(`  ${symbols.info} ${this.phase.cacheMiss}\n`);
       this.phase = null;
     }
-    this.stream.write(`  ${symbols.pending} ${step.name}\n`);
+    if (this.announceSteps) this.stream.write(`  ${symbols.pending} ${step.name}\n`);
+    else this.unannounced = step;
   }
 
   onStepEnd(step: StepState): void {
+    if (this.unannounced === step) this.unannounced = null;
     const duration = elapsed(step, performance.now());
     const time = duration === undefined ? "" : `  ${formatDuration(duration)}`;
     const icon =

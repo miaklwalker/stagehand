@@ -153,12 +153,14 @@ skills:
     type: 'core'
     domain: 'observability'
     path: 'skills/observability/log-placement-and-rendering/SKILL.md'
-    description: 'logPlacement modes (scrollback/step/bottom) and how the live TTY frame differs from the plain/CI renderer, including which behaviors exist only in one of the two. Load this for "nest a rollback''s log under the step it''s undoing," "force plain output for CI," or "match my own console output to the script''s styling."'
+    description: 'logPlacement modes (scrollback/step/bottom) and where each lands relative to a step and its progress bar, and how the live TTY frame differs from the plain/CI renderer (one line per step off a TTY), including which behaviors exist only in one of the two. Load this for "nest a rollback''s log under the step it''s undoing," "force plain output for CI," or "match my own console output to the script''s styling."'
     sources:
       - 'miaklwalker/stagehand:docs/guides/handler-surface.md'
       - 'miaklwalker/stagehand:docs/guides/terminal-rendering.md'
       - 'miaklwalker/stagehand:test/log-placement.test.ts'
       - 'miaklwalker/stagehand:test/note.test.ts'
+      - 'miaklwalker/stagehand:test/plain-output.test.ts'
+      - 'miaklwalker/stagehand:src/ui/renderer.ts'
 
   - name: 'Caching expensive work'
     slug: 'caching-expensive-work'
@@ -206,7 +208,7 @@ skills:
     type: 'core'
     domain: 'errors-results'
     path: 'skills/errors-results/handling-results-and-errors/SKILL.md'
-    description: 'The RunResult discriminated union, every exported error class (StepFailedError, StepTimeoutError, ScriptAbortedError, RollbackFailedError, CacheShapeError, SchemaValidationError), isAbort, and throwOnError. Load this for "branch correctly on a failed run" or "tell a Ctrl-C cancellation apart from a real failure."'
+    description: 'The RunResult discriminated union, every exported error class (StepFailedError, StepTimeoutError, ScriptAbortedError, RollbackFailedError, CacheShapeError, SchemaValidationError), isAbort, throwOnError, and onSuccess for a closing report. Load this for "branch correctly on a failed run," "tell a Ctrl-C cancellation apart from a real failure," or "print a summary when the script finishes."'
     sources:
       - 'miaklwalker/stagehand:docs/guides/rollbacks.md'
       - 'miaklwalker/stagehand:docs/guides/script-options-and-result.md'

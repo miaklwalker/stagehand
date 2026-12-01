@@ -65,6 +65,18 @@ const result = await new Script({ name: "sync" })
 
 `status` is wiped the instant the step settles; `note` is written into the step's title and stays. Calling either again replaces the previous text — neither is cumulative — and `note("")` removes the annotation entirely.
 
+### A progress bar over a list
+
+```ts
+handler: async ({ progress }) => {
+  const bar = progress({ total: pages.length, label: "Reading pages" });
+  for (const p of pages) { await read(p); bar.increment(); }
+  bar.done();
+}
+```
+
+`progress()` returns the handle; the bar is drawn under the step while it runs and disappears once the step succeeds (it stays on a failed step, showing how far it got). Log lines with `logPlacement: "step"` appear under the bar, not above it.
+
 ### A progress bar with a mid-flight relabel
 
 ```ts

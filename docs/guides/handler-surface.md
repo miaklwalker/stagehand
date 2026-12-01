@@ -130,6 +130,11 @@ new Script({ name: "checkout", logPlacement: "step" })
 | `"step"` | nested under the step that logged it, beside its tasks and progress bar |
 | `"bottom"` | a rolling tail of the most recent lines, below the whole phase tree |
 
+Relative to a running step and its progress bar: `"scrollback"` lines sit above
+the whole frame, so above every step and bar. `"step"` lines sit directly under
+the step that logged them, after its bar and checklist. `"bottom"` lines sit
+below the last phase, after every step and bar.
+
 ```text
   ✖ Main                                                                  320ms
      ✔ reserve inventory                                                  320ms

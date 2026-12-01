@@ -47,6 +47,8 @@ export type {
   Cleaned,
   ConfirmPromptOptions,
   LogPlacement,
+  SuccessContext,
+  SuccessReport,
   Merge,
   MultiSelectPromptOptions,
   PhaseOptions,

@@ -142,6 +142,27 @@ if (result.ok) {
   actually ran, each with `{ phase, step, ok, error? }`, in the order they ran,
   which is reverse completion order.
 
+## A closing report: `onSuccess`
+
+Register `onSuccess` as the last call before `run()` to add lines to the closing
+summary. It runs only when every step passed, so a failed or aborted run never
+prints a report:
+
+```ts
+await new Script({ name: "reading history" })
+  .addStep({ name: "load books", handler: async () => ({ books: await loadBooks() }) })
+  .addStep({ name: "write csv", handler: async ({ ctx }) => ({ file: await writeCsv(ctx.books) }) })
+  .onSuccess(({ ctx }) => [`${ctx.books.length} books`, `saved to ${ctx.file}`])
+  .run();
+```
+
+The callback receives `{ ctx, input, flags, durationMs }` and returns a string,
+an array of strings (falsy entries are dropped), or nothing. It may be `async`.
+A callback that throws is logged as a warning, and the run still succeeds.
+`ctx` is typed from the steps added before the call, which is why it goes
+last. A script mounted with `use()` does not print its own report; only the
+script you `run()` does.
+
 ## `throwOnError`
 
 With `throwOnError: true`, a failing run rejects with the original error instead

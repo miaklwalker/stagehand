@@ -4,9 +4,10 @@ description: >
   Covers the RunResult discriminated union returned by run(), every exported error class
   (StepFailedError, StepTimeoutError, ScriptAbortedError, RollbackFailedError, CacheShapeError,
   SchemaValidationError, UnknownFlagError, MissingFlagValueError, PromptCancelledError,
-  PromptUnavailableError), the isAbort(error) helper, and the throwOnError script option. Load this
-  for "branch correctly on a failed run," "tell a Ctrl-C cancellation apart from a real failure,"
-  or "get the phase/step name a failure happened at."
+  PromptUnavailableError), the isAbort(error) helper, the throwOnError script option, and
+  onSuccess for a closing report printed only when every step passed. Load this for "branch
+  correctly on a failed run," "tell a Ctrl-C cancellation apart from a real failure," "get the
+  phase/step name a failure happened at," or "print a summary line when the script finishes."
 metadata:
   type: 'core'
   library: 'stagehand'
@@ -106,6 +107,23 @@ if (!result.ok) {
 
 `isAbort(error)` returns `true` for a `ScriptAbortedError`, a `PromptCancelledError` (Ctrl-C at a prompt), or any `Error` named `"AbortError"` — checking `result.status === "aborted"` alongside it confirms the abort was the script's own, not an unrelated `AbortError` a handler happened to throw.
 
+### Print a closing report with `onSuccess`, not `console.log` after `run()`
+
+```ts
+const result = await new Script({ name: "reading history" })
+  .addStep({ name: "load books", handler: async () => ({ books: await loadBooks() }) })
+  .addStep({ name: "write csv", handler: async ({ ctx }) => ({ file: await writeCsv(ctx.books) }) })
+  .onSuccess(({ ctx }) => [`${ctx.books.length} books`, `saved to ${ctx.file}`])
+  .run();
+//   ✔ reading history completed in 1.2s
+//     2 steps • 1 phases
+//
+//     26 books
+//     saved to reading-history.csv
+```
+
+The lines print inside Stagehand's closing summary, styled and wrapped like the rest of it, and only when the run succeeded. The callback receives `{ ctx, input, flags, durationMs }` and may return a string, an array (falsy entries are dropped, so `cond && "…"` works), or nothing; it may be `async`. A callback that throws is logged as a warning and the run stays `ok: true`. Calling `onSuccess` again replaces the earlier callback, and a mounted script's `onSuccess` is ignored: only the script you `run()` reports. Keep branching on `result` for exit codes and failure handling.
+
 ### Use `throwOnError` when the script is one stage of a larger flow
 
 ```ts
@@ -126,6 +144,26 @@ try {
 Compensation still runs to completion before the rejection; `throwOnError` only changes how the outcome is reported.
 
 ## Common Mistakes
+
+### MEDIUM printing the success summary with console.log after run()
+
+Wrong:
+```ts
+const result = await script.run();
+console.log(`${result.ctx.books?.length} books, saved to ${result.ctx.file}`);
+// prints after a failed run too, and sits outside Stagehand's summary styling
+```
+
+Correct:
+```ts
+const result = await script
+  .onSuccess(({ ctx }) => `${ctx.books.length} books, saved to ${ctx.file}`)
+  .run();
+```
+
+`onSuccess` runs only when every step passed and prints inside the closing summary. It must be the last call before `run()`: its `ctx` is typed from the steps added before it, so calling it earlier leaves later steps' keys out of the type.
+
+Source: src/script.ts onSuccess(); docs/guides/script-options-and-result.md
 
 ### CRITICAL wrapping run() in try/catch expecting it to throw
 

@@ -225,6 +225,26 @@ Every handler receives one object:
 and `progress`, plus `output` (that step's own return value) and `error` (what
 triggered the unwind). Its `ctx` holds only the keys named in `rollbackKeys`.
 
+### Progress bars
+
+`progress()` returns a handle that you drive from the handler. The bar is drawn
+under the step while it runs, and it disappears once the step succeeds:
+
+```ts
+const bar = progress({ total: pages.length, label: "Reading pages" });
+for (const p of pages) { await read(p); bar.increment(); }
+bar.done();
+```
+
+| handle | |
+| --- | --- |
+| `increment(by = 1)` | advance the bar |
+| `update(value, label?)` | set an absolute value, optionally relabelling it |
+| `setTotal(total)` | change the total once you know more |
+| `setLabel(label)` | change the text after the count |
+| `done()` | fill the bar and stop showing it as in flight |
+| `value` / `total` | read-only current numbers |
+
 ### `status` vs `note`
 
 Both write next to the step name, and they differ in lifetime. `status` is
@@ -263,6 +283,11 @@ new Script({ name: "checkout", logPlacement: "step" })
 | `"scrollback"` (default) | a permanent line above the frame — the full run, in order |
 | `"step"` | nested under the step that logged it, beside its tasks and progress bar |
 | `"bottom"` | a rolling tail of the most recent lines, below the whole phase tree |
+
+Relative to a running step and its progress bar: `"scrollback"` lines sit above
+the whole frame, so above every step and bar. `"step"` lines sit directly under
+the step that logged them, after its bar and checklist. `"bottom"` lines sit
+below the last phase, after every step and bar.
 
 ```
   ✖ Main                                                                  320ms
@@ -528,6 +553,39 @@ type RunResult<Ctx> =
       durationMs: number; steps: StepReport[]; rollbacks: RollbackReport[] }
 ```
 
+## A closing report: `onSuccess`
+
+To end a run with a line or two of results, register `onSuccess` as the last
+call before `run()`. Its lines print inside Stagehand's closing summary, and
+they print only when every step passed, so a failed run never prints a report
+for work that didn't finish:
+
+```ts
+await new Script({ name: "reading history" })
+  .addStep({ name: "load books", handler: async () => ({ books: await loadBooks() }) })
+  .addStep({ name: "write csv", handler: async ({ ctx }) => ({ file: await writeCsv(ctx.books) }) })
+  .onSuccess(({ ctx }) => [
+    `${ctx.books.length} books, ${countYears(ctx.books)} years`,
+    `saved to ${ctx.file}`,
+  ])
+  .run();
+```
+
+```
+  ✔ reading history completed in 1.2s
+    2 steps • 1 phases
+
+    26 books, 3 years
+    saved to reading-history.csv
+```
+
+The callback gets `{ ctx, input, flags, durationMs }` and can return a string,
+an array of strings (falsy entries are dropped, so `cond && "…"` works), or
+nothing. It can be `async`. If it throws, the run still succeeds and the error
+is logged as a warning. `ctx` is typed from the steps added before
+`onSuccess`, which is why it goes last. A script mounted with `use()` keeps its
+own `onSuccess` to itself: only the script you `run()` prints a report.
+
 ## Splitting steps across files
 
 `stepFor` binds the input and context a step expects while keeping inference:
@@ -777,6 +835,11 @@ flag cannot go in the root config — `tsconfig.build.json` extends it and sets
 The live renderer repaints an in-place region and writes logs permanently above
 it. It falls back to line-per-event output when stdout is not a TTY, when
 `NO_COLOR` is set, or when `TERM=dumb` — so CI logs stay greppable.
+
+When stdout is not a TTY at all (a file, a pipe, CI, an agent's shell), the
+plain renderer prints each step once, as its final `✔`/`✖` line, with no
+pending `○` line first. A step that logs before it finishes still gets its `○`
+heading, so its log lines stay under the right step.
 
 **The frame is always made to fit the viewport**, and this is load-bearing
 rather than cosmetic. Repainting works by moving the cursor up N lines, so a

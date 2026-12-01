@@ -114,7 +114,13 @@ export type RunStatus = "pending" | "running" | "success" | "failed" | "aborted"
  * plain/CI renderer prints every line immediately as it happens regardless,
  * which is already both complete and in place.
  */
-export type LogPlacement = "scrollback" | "step" | "bottom";
+export type LogPlacement =
+  /** Default. A permanent line printed above the live frame (above every step and progress bar), in the order logged. */
+  | "scrollback"
+  /** Inside the frame, directly under the step that logged it, after that step's progress bar and checklist. */
+  | "step"
+  /** Inside the frame, below the last phase: a tail of the most recent lines from every step. */
+  | "bottom";
 
 /* -------------------------------------------------------------------------- */
 /* Cache                                                                       */
@@ -325,6 +331,16 @@ export type CacheMode = "on" | "off" | "refresh" | "read-only";
 /* Handler-facing UI surface                                                   */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * What `progress()` returns. Drive it from the handler; the bar is drawn under
+ * the step while it runs and dropped once the step succeeds.
+ *
+ * ```ts
+ * const bar = progress({ total: pages.length, label: "Reading pages" });
+ * for (const p of pages) { await read(p); bar.increment(); }
+ * bar.done();
+ * ```
+ */
 export interface ProgressHandle {
   /** Set the absolute value, optionally relabeling the bar. */
   update(value: number, label?: string): void;
@@ -758,9 +774,36 @@ export interface ScriptOptions {
   silent?: boolean;
   /** Rollback on SIGINT/SIGTERM. Default true. */
   handleSignals?: boolean;
-  /** Where `log`/`info`/`warn`/`error`/`success` land. Default `"scrollback"`. */
+  /**
+   * Where `log`/`info`/`warn`/`error`/`success` land in the live terminal.
+   *
+   * - `"scrollback"` (default): a permanent line above the live frame (above
+   *   every step and progress bar), kept in scrollback in the order logged.
+   * - `"step"`: inside the frame, directly under the step that logged it,
+   *   after that step's progress bar and checklist. Keeps the last 8 per step.
+   * - `"bottom"`: inside the frame, below the last phase: a tail of the
+   *   8 most recent lines from every step.
+   *
+   * The plain renderer (CI, pipes, files) ignores this and prints each line
+   * under its step as it happens.
+   */
   logPlacement?: LogPlacement;
 }
+
+/** What an `onSuccess` callback receives. */
+export interface SuccessContext<In, Ctx, Flags = UnknownFlags> {
+  readonly input: In;
+  /** The final context, exactly as `result.ctx` will hold it. */
+  readonly ctx: Ctx;
+  readonly flags: Flags;
+  readonly durationMs: number;
+}
+
+/**
+ * Lines for the closing summary: one string, several, or nothing to print.
+ * Falsy entries are dropped, so `cond && "text"` works.
+ */
+export type SuccessReport = string | readonly (string | false | null | undefined)[] | void | undefined;
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */

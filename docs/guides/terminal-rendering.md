@@ -52,7 +52,10 @@ permanent log lines and the header above it:
 ```
 
 The plain renderer emits one line per phase start and one per step end, with no
-redraw:
+redraw. When stdout is not a TTY (a file, a pipe, CI, an agent's shell), each
+step prints once, as its final line: there is no pending `○` line when it
+starts. A step that logs before it finishes still gets a `○` heading first,
+so its log lines stay under it:
 
 ```text
 ▌ deploy
@@ -66,8 +69,9 @@ redraw:
   ✔ compile bundle (4084kB)  1.1s
 ```
 
-Both end with the same closing summary block — on failure, the error and the
-rollback count; on success, nothing extra beyond the final step lines.
+Both end with the same closing summary block. On failure it shows the error and
+the rollback count. On success it shows the step counts and any lines from
+[`onSuccess`](../guides/script-options-and-result#a-closing-report-onsuccess).
 
 ## Symbols and color
 

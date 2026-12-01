@@ -398,6 +398,13 @@ export function renderSummary(state: RunState, now: number): string[] {
     if (cached > 0) parts.push(`${cached} cached`);
     if (skipped > 0) parts.push(`${skipped} skipped`);
     lines.push(row(`${GUTTER}  ${palette.faint(parts.join(` ${symbols.info} `))}`));
+    if (state.report && state.report.length > 0) {
+      const width = frameWidth() - GUTTER.length - 2;
+      lines.push("");
+      for (const text of state.report) {
+        for (const line of wrapText(text, width)) lines.push(row(`${GUTTER}  ${line}`));
+      }
+    }
   } else {
     const where = state.failure
       ? `${state.failure.phase} ${symbols.arrow} ${state.failure.step}`

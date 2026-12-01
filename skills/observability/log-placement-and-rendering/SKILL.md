@@ -1,7 +1,7 @@
 ---
 name: 'log-placement-and-rendering'
 description: >
-  logPlacement modes (scrollback/step/bottom) and how the live TTY frame differs from the plain/CI renderer, including which behaviors exist only in one of the two. Load this for "nest a rollback's log under the step it's undoing," "force plain output for CI," or "match my own console output to the script's styling."
+  logPlacement modes (scrollback/step/bottom) and where each puts lines relative to a step and its progress bar, how the live TTY frame differs from the plain/CI renderer (including one line per step off a TTY), and the closing summary. Load this for "nest a rollback's log under the step it's undoing," "force plain output for CI," "why does each step print twice in my log file," or "match my own console output to the script's styling."
 metadata:
   type: 'core'
   library: 'stagehand'
@@ -11,6 +11,8 @@ sources:
   - 'miaklwalker/stagehand:docs/guides/terminal-rendering.md'
   - 'miaklwalker/stagehand:test/log-placement.test.ts'
   - 'miaklwalker/stagehand:test/note.test.ts'
+  - 'miaklwalker/stagehand:test/plain-output.test.ts'
+  - 'miaklwalker/stagehand:src/ui/renderer.ts'
 ---
 
 # Stagehand — Log Placement and Terminal Rendering
@@ -32,6 +34,14 @@ const script = new Script({ name: "checkout", logPlacement: "step" }).addStep({
 
 await script.run();
 ```
+
+## Where each placement lands
+
+| `logPlacement` | relative to a running step and its progress bar |
+| --- | --- |
+| `"scrollback"` (default) | a permanent line above the whole live frame, so above every step and bar; complete and in order |
+| `"step"` | inside the frame, directly under the step that logged it, after its bar and checklist; last 8 per step |
+| `"bottom"` | inside the frame, below the last phase, after every step and bar; last 8 across the run |
 
 ## Core Patterns
 
@@ -69,6 +79,20 @@ new Script({ name: "deploy", plain: process.env.CI === "true" });
 
 `plain: true` forces the sequential, non-repainting renderer even on a real TTY; `plain: false` forces the live one even when piped. Leaving `plain` unset (the default) auto-detects: live only when `process.stdout.isTTY` is true and color is enabled (color is off under `NO_COLOR` or `TERM=dumb`, on under `FORCE_COLOR`, otherwise on exactly when stdout is a TTY).
 
+### Output to a file, pipe, CI or an agent's shell: one line per step
+
+```text
+▌ sync
+
+› Main
+  ✔ fetch records (428 rows)  1.2s
+  ○ write csv
+    • wrote batch 1
+  ✔ write csv  0.4s
+```
+
+When `process.stdout.isTTY` is false, the plain renderer prints each step once, as its final `✔`/`✖` line, with no pending `○` line when it starts. A step that logs before it finishes still gets its `○` heading first (`write csv` above) so its log lines sit under it. With `plain: true` on a real TTY, the `○` line is kept, since someone is watching.
+
 ### Roll a live tail of recent lines instead of nesting per step
 
 ```ts
@@ -85,6 +109,17 @@ new Script({ name: "sync", logPlacement: "bottom" }).addStep({
 ```
 
 `"bottom"` renders a single rolling tail of the most recent lines below the whole phase tree (not per step), which is cheaper to scan when many steps are logging concurrently. Like `"step"`, it keeps only the most recent handful of entries.
+
+### End the run with your own summary lines
+
+```ts
+new Script({ name: "sync" })
+  .addStep({ name: "sync records", handler: async () => ({ batches: 2 }) })
+  .onSuccess(({ ctx }) => `${ctx.batches} batches synced`)
+  .run();
+```
+
+Both renderers end with the same closing summary block; `onSuccess` adds lines to it, printed only when every step passed. Prefer it to a `console.log` after `run()`. See skills/errors-results/handling-results-and-errors/SKILL.md.
 
 ### Match custom console output to the script's own styling
 
@@ -132,7 +167,7 @@ Correct:
 // treat logPlacement as a live-TTY-only concern; CI output is always flat and complete
 ```
 
-Only the live renderer honors `logPlacement` — the plain/CI renderer (chosen automatically off a TTY, under `NO_COLOR`, or `TERM=dumb`) is already sequential and prints every line immediately in order regardless of the setting.
+Only the live renderer honors `logPlacement` — the plain/CI renderer (chosen automatically off a TTY, under `NO_COLOR`, or `TERM=dumb`) is already sequential and prints every line immediately in order, under its step, regardless of the setting.
 
 Source: docs/guides/terminal-rendering.md; docs/guides/handler-surface.md
 
